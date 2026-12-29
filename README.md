@@ -57,3 +57,13 @@ Run the Jupyter notebook example:
 ```bash
 jupyter notebook notebooks/01_data_exploration.ipynb
 ```
+
+Run the backtest (uses the saved CSVs, no API key needed):
+```bash
+jupyter notebook notebooks/04_backtesting.ipynb
+```
+
+Run the tests:
+```bash
+python -m pytest
+```
