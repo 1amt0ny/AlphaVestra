@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 
@@ -8,7 +9,11 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+os.environ.setdefault("POLYGON_API_KEY", "test")
+
 from src.backtest.backtest import run_backtest
+from src.data.download_data import add_to_csv
+from src.data.preprocess import after_last_gap
 from src.evaluate.metrics import max_drawdown, sharpe_ratio
 from src.strategies.rule_based import ma_crossover_signals
 
@@ -19,7 +24,20 @@ def make_prices(opens, closes):
 
 
 def load(ticker):
-    return pd.read_csv(ROOT / "data" / "raw" / f"{ticker}.csv", parse_dates=["Date"])
+    df = pd.read_csv(ROOT / "data" / "raw" / f"{ticker}.csv", parse_dates=["Date"])
+    return after_last_gap(df)
+
+
+def notebook_02_return(df):
+    signals = ma_crossover_signals(df).dropna()
+    returns = df["Close"].loc[signals.index].pct_change()
+    total, holding = 1.0, False
+    for prev, today in zip(signals.index[:-1], signals.index[1:]):
+        if signals[prev] != 0:
+            holding = signals[prev] == 1
+        if holding:
+            total *= 1 + returns[today]
+    return total - 1
 
 
 def test_trades_at_the_next_open():
@@ -78,14 +96,41 @@ def test_trades_add_up_to_total_return(ticker):
     assert result.summary.loc["total_return", "strategy"] == pytest.approx(compounded)
 
 
-@pytest.mark.parametrize("ticker, expected", [("JOBY", -0.202), ("TSLA", 1.058), ("PLTR", 2.250),
-                                              ("GOOG", 0.132), ("UNH", -0.238)])
-def test_matches_notebook_02(ticker, expected):
+@pytest.mark.parametrize("ticker", ["JOBY", "TSLA", "PLTR", "GOOG", "UNH"])
+def test_matches_notebook_02(ticker):
     # notebook 02 fills at the signal day's close with no costs
     df = load(ticker)
     df["Open"] = df["Close"].shift(1).fillna(df["Close"])
     result = run_backtest(df, ma_crossover_signals(df), cost_bps=0)
-    assert result.summary.loc["total_return", "strategy"] == pytest.approx(expected, abs=0.0006)
+    assert result.summary.loc["total_return", "strategy"] == pytest.approx(notebook_02_return(df))
+
+
+def test_gap_in_dates():
+    df = make_prices([10, 11, 30, 31, 32], [10, 11, 30, 31, 32])
+    df.loc[2:, "Date"] += pd.Timedelta(days=90)
+    with pytest.raises(ValueError, match="gap"):
+        run_backtest(df, pd.Series([1, 0, 0, 0, 0]))
+    assert after_last_gap(df)["Close"].tolist() == [30, 31, 32]
+
+
+def test_add_to_csv_keeps_saved_rows(tmp_path):
+    path = tmp_path / "X.csv"
+    df = make_prices([10.1, 11.2, 12.3, 13.4], [10.5, 11.5, 12.5, 13.5])
+    df["Date"] += pd.Timedelta(hours=5)
+    add_to_csv(df.iloc[:3], path)
+    before = path.read_text()
+
+    newer = df.iloc[2:].copy()
+    newer["Date"] -= pd.Timedelta(hours=3)  # same day, other time
+    newer.loc[2, "Open"] = 99
+    add_to_csv(newer, path)
+    assert path.read_text().startswith(before)
+    assert len(pd.read_csv(path)) == 4
+
+    after = path.read_text()
+    with pytest.raises(ValueError, match="split"):
+        add_to_csv(df.assign(Close=df["Close"] / 2), path)
+    assert path.read_text() == after
 
 
 def test_crossover_signals():

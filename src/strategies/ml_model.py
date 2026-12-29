@@ -37,7 +37,6 @@ def train_xgboost(X_train: pd.DataFrame,
         "n_estimators": num_rounds,
         "max_depth": 3,
         "learning_rate": 0.1,
-        "use_label_encoder": False,
         "eval_metric": "logloss"
     }
     if params:

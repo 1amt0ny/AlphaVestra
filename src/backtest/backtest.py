@@ -73,6 +73,9 @@ def _check_inputs(df: pd.DataFrame, signals: pd.Series, cost_bps: float) -> None
         raise ValueError(f"Missing columns: {sorted(missing)}")
     if not (df["Date"].is_monotonic_increasing and df["Date"].is_unique):
         raise ValueError("Dates must be in order, with no duplicates.")
+    days = df["Date"].dt.normalize()
+    if (days.diff().dt.days > 7).any():
+        raise ValueError("There is a gap in the dates, use after_last_gap() first.")
     if not (df[["Open", "Close"]] > 0).all().all():
         raise ValueError("Open and Close must be positive, with no missing values.")
     if not (df.index.is_unique and signals.index.equals(df.index)):

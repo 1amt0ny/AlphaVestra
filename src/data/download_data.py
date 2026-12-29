@@ -32,6 +32,21 @@ if not POLYGON_API_KEY:
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
 DATA_RAW_DIR = os.path.join(PROJECT_ROOT, "data", "raw")
 
+def add_to_csv(df, path):
+    """Add new days to the CSV. Rows already in the file are kept as they are."""
+    if os.path.exists(path):
+        saved = pd.read_csv(path, dtype=str)  # str so the old rows are written back unchanged
+        saved_days = pd.to_datetime(saved["Date"]).dt.normalize()
+        days = df["Date"].dt.normalize()
+
+        old_close = pd.Series(saved["Close"].astype(float).values, index=saved_days)
+        new_close = pd.Series(df["Close"].values, index=days)
+        if ((new_close / old_close - 1).abs() > 0.005).any():
+            raise ValueError(f"Prices don't match the ones in {path}, maybe a stock split. File not changed.")
+
+        df = pd.concat([saved, df[~days.isin(saved_days)].astype(str)]).sort_values("Date")
+    df.to_csv(path, index=False)
+
 # -----------------------------------------------------------------------------
 # Function: download_stock_data
 # -----------------------------------------------------------------------------
@@ -47,7 +62,7 @@ def download_stock_data(ticker, start_date, end_date, save_csv=True):
         ticker (str): Stock ticker symbol (e.g., "AAPL", "TSLA").
         start_date (str): Start of date range, formatted as "YYYY-MM-DD".
         end_date (str): End of date range, formatted as "YYYY-MM-DD".
-        save_csv (bool, optional): If True, saves the DataFrame to data/raw/{ticker}.csv.
+        save_csv (bool, optional): If True, adds the new days to data/raw/{ticker}.csv.
                                    Defaults to True.
 
     Returns:
@@ -87,11 +102,11 @@ def download_stock_data(ticker, start_date, end_date, save_csv=True):
         # Create a DataFrame from the list of dicts
         df = pd.DataFrame(data)
 
-        # If save_csv is True, write the DataFrame to data/raw/{ticker}.csv
+        # If save_csv is True, add the rows to data/raw/{ticker}.csv
         if save_csv:
             os.makedirs(DATA_RAW_DIR, exist_ok=True) # Create directory if it doesn't exist
             output_path = os.path.join(DATA_RAW_DIR, f"{ticker}.csv")
-            df.to_csv(output_path, index=False)
+            add_to_csv(df, output_path)
             print(f"[✓] Data saved to {output_path}")
 
         return df
